@@ -1,30 +1,19 @@
 <?php
+/**
+ * Fetch Emergency Contacts
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
+$data = get_request_data();
+$email = trim($data['email'] ?? '');
 
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
-$email = trim($data['email'] ?? ($_GET['email'] ?? ''));
-
-if ($email === '') {
-    echo json_encode([
-        "success" => false,
-        "message" => "User email is required."
-    ]);
-    exit;
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", ['contacts' => []], 400);
 }
 
 $stmt = $conn->prepare(
-    "SELECT id, contact_name, country_code, phone_number, relationship, is_primary, fcm_token, created_at
+    "SELECT id, contact_name, country_code, phone_number, relationship, is_primary, fcm_token, created_at, updated_at
      FROM emergency_contacts
      WHERE user_email = ?
      ORDER BY is_primary DESC, id ASC"
@@ -35,19 +24,20 @@ $result = $stmt->get_result();
 
 $contacts = [];
 while ($row = $result->fetch_assoc()) {
-    $row['id'] = (int)$row['id'];
-    $row['is_primary'] = (bool)$row['is_primary'];
-    $row['full_phone'] = trim($row['country_code']) . ' ' . trim($row['phone_number']);
-    $contacts[] = $row;
+    $cc = $row['country_code'] ?: '+91';
+    $num = $row['phone_number'] ?: '';
+    $contacts[] = [
+        'id'           => (string)$row['id'],
+        'contact_name' => $row['contact_name'],
+        'country_code' => $cc,
+        'phone_number' => $num,
+        'full_phone'   => trim("$cc $num"),
+        'relationship' => $row['relationship'] ?: 'Family',
+        'is_primary'   => (bool)$row['is_primary'],
+        'created_at'   => $row['created_at'],
+        'updated_at'   => $row['updated_at']
+    ];
 }
-
-echo json_encode([
-    "success" => true,
-    "contacts" => $contacts
-]);
-
 $stmt->close();
-$conn->close();
 
-?>
-
+json_response(true, "Emergency contacts loaded successfully.", ['contacts' => $contacts]);

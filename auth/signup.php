@@ -1,70 +1,49 @@
 <?php
+/**
+ * User Registration Endpoint
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-$raw = file_get_contents("php://input");
-
-$data = $_POST;
-
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-
-if (!is_array($data)) {
-    $data = [];
-}
-
+$data = get_request_data();
 $fullname = trim($data['fullname'] ?? '');
 $email = trim($data['email'] ?? '');
 $phone = trim($data['phone'] ?? '');
-$password = password_hash($data['password'] ?? '', PASSWORD_DEFAULT);
-
-if ($fullname === '' || $email === '' || $phone === '' || ($data['password'] ?? '') === '') {
-    echo json_encode([
-        "success" => false,
-        "message" => "All fields are required"
-    ]);
-    exit;
+$passwordRaw = $data['password'] ?? '';
+$role = strtoupper(trim($data['role'] ?? 'PATIENT'));
+if (!in_array($role, ['PATIENT', 'CAREGIVER'])) {
+    $role = 'PATIENT';
 }
 
-// Check email
-$check = $conn->prepare("SELECT id FROM users WHERE email=?");
+if (empty($fullname) || empty($email) || empty($passwordRaw)) {
+    json_response(false, "Full name, email, and password are required.", [], 400);
+}
+
+if (!is_valid_email($email)) {
+    json_response(false, "Please provide a valid email address.", [], 400);
+}
+
+$password = password_hash($passwordRaw, PASSWORD_DEFAULT);
+
+// Check if email already registered
+$check = $conn->prepare("SELECT id FROM users WHERE email = ?");
 $check->bind_param("s", $email);
 $check->execute();
 $check->store_result();
 
 if ($check->num_rows > 0) {
-
-    echo json_encode([
-        "success" => false,
-        "message" => "Email already exists"
-    ]);
-
+    $check->close();
+    json_response(false, "Email already exists");
 } else {
+    $check->close();
+    $stmt = $conn->prepare("INSERT INTO users (fullname, email, phone, password, role) VALUES (?, ?, ?, ?, ?)");
+    $stmt->bind_param("sssss", $fullname, $email, $phone, $password, $role);
 
-    $stmt = $conn->prepare("INSERT INTO users(fullname,email,phone,password) VALUES(?,?,?,?)");
-    $stmt->bind_param("ssss",$fullname,$email,$phone,$password);
-
-    if($stmt->execute()){
-
-        echo json_encode([
-            "success"=>true,
-            "message"=>"Registration Successful"
-        ]);
-
-    }else{
-
-        echo json_encode([
-            "success"=>false,
-            "message"=>"Registration Failed"
-        ]);
-
+    if ($stmt->execute()) {
+        $stmt->close();
+        json_response(true, "Registration Successful");
+    } else {
+        $stmt->close();
+        json_response(false, "Registration Failed");
     }
-
-    $stmt->close();
 }
-
-$check->close();
-$conn->close();
-
-?>

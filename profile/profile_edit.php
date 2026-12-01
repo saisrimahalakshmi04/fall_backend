@@ -1,68 +1,41 @@
 <?php
+/**
+ * Edit User Profile
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
-
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
+$data = get_request_data();
 $email = trim($data['email'] ?? '');
-$fullname = trim($data['fullname'] ?? $data['fullName'] ?? '');
-$phone = trim($data['phone'] ?? $data['phoneNumber'] ?? '');
-$dob = trim($data['dob'] ?? $data['dateOfBirth'] ?? $data['date_of_birth'] ?? '');
+$fullname = trim($data['fullname'] ?? '');
+$phone = trim($data['phone'] ?? '');
+$dob = trim($data['dob'] ?? '');
 $gender = trim($data['gender'] ?? '');
-$home_address = trim($data['home_address'] ?? $data['homeAddress'] ?? $data['address'] ?? '');
-$profile_photo = trim($data['profile_photo'] ?? $data['profilePhoto'] ?? $data['profilePhotoUri'] ?? '');
-$age = isset($data['age']) && is_numeric($data['age']) ? (int)$data['age'] : null;
-$height = isset($data['height']) && is_numeric($data['height']) ? (float)$data['height'] : null;
-$weight = isset($data['weight']) && is_numeric($data['weight']) ? (float)$data['weight'] : null;
+$address = trim($data['home_address'] ?? '');
+$photo = trim($data['profile_photo'] ?? '');
 
-if ($email === '') {
-    echo json_encode([
-        "success" => false,
-        "message" => "Email is required."
-    ]);
-    exit;
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", [], 400);
 }
 
-// Check whether the user exists
-$check = $conn->prepare("SELECT id FROM users WHERE email=?");
-$check->bind_param("s", $email);
-$check->execute();
-$result = $check->get_result();
+$stmt = $conn->prepare(
+    "UPDATE users
+     SET fullname = IF(? != '', ?, fullname),
+         phone = IF(? != '', ?, phone),
+         dob = IF(? != '', ?, dob),
+         gender = IF(? != '', ?, gender),
+         home_address = IF(? != '', ?, home_address),
+         profile_photo = IF(? != '', ?, profile_photo),
+         updated_at = NOW()
+     WHERE email = ?"
+);
+$stmt->bind_param("sssssssssssss", $fullname, $fullname, $phone, $phone, $dob, $dob, $gender, $gender, $address, $address, $photo, $photo, $email);
 
-if ($result->num_rows > 0) {
-    $stmt = $conn->prepare("UPDATE users SET fullname=?, phone=?, dob=?, gender=?, home_address=?, profile_photo=?, age=?, height=?, weight=? WHERE email=?");
-    $stmt->bind_param("ssssssidss", $fullname, $phone, $dob, $gender, $home_address, $profile_photo, $age, $height, $weight, $email);
-
-    if ($stmt->execute()) {
-        echo json_encode([
-            "success" => true,
-            "message" => "Profile updated successfully."
-        ]);
-    } else {
-        echo json_encode([
-            "success" => false,
-            "message" => "Failed to update profile: " . $conn->error
-        ]);
-    }
-
+if ($stmt->execute()) {
     $stmt->close();
+    json_response(true, "Profile updated successfully.");
 } else {
-    echo json_encode([
-        "success" => false,
-        "message" => "User not found."
-    ]);
+    $err = $conn->error;
+    $stmt->close();
+    json_response(false, "Failed to update profile: " . $err, [], 500);
 }
-
-$check->close();
-$conn->close();
-
-?>

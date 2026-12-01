@@ -1,73 +1,55 @@
 <?php
+/**
+ * Update Emergency Contact
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
-
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
-$id           = (int)($data['id'] ?? 0);
-$email        = trim($data['email'] ?? '');
-$contactName  = trim($data['contact_name'] ?? '');
-$countryCode  = trim($data['country_code'] ?? '+91');
-$phoneNumber  = trim($data['phone_number'] ?? '');
+$data = get_request_data();
+$id = intval($data['id'] ?? 0);
+$email = trim($data['email'] ?? '');
+$name = trim($data['contact_name'] ?? '');
+$countryCode = trim($data['country_code'] ?? '+91');
+$phone = trim($data['phone_number'] ?? '');
 $relationship = trim($data['relationship'] ?? 'Family');
-$isPrimary    = isset($data['is_primary']) ? ((bool)$data['is_primary'] ? 1 : 0) : 0;
+$isPrimary = !empty($data['is_primary']) ? 1 : 0;
 
-if ($id <= 0 || $email === '') {
-    echo json_encode(["success" => false, "message" => "Contact ID and user email are required."]);
-    exit;
-}
-if ($contactName === '') {
-    echo json_encode(["success" => false, "message" => "Contact name is required."]);
-    exit;
-}
-if (!preg_match('/^\+[0-9]{1,4}$/', $countryCode)) {
-    echo json_encode(["success" => false, "message" => "Valid country code is required (e.g. +91 or +1)."]);
-    exit;
-}
-$digitsOnly = preg_replace('/\D+/', '', $phoneNumber);
-if (strlen($digitsOnly) < 7 || strlen($digitsOnly) > 15) {
-    echo json_encode(["success" => false, "message" => "Enter a valid mobile number (7 to 15 digits)."]);
-    exit;
+if ($id <= 0) {
+    json_response(false, "Invalid contact ID.", [], 400);
 }
 
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", [], 400);
+}
+
+if (empty($name)) {
+    json_response(false, "Contact name is required.", [], 400);
+}
+
+if (empty($phone)) {
+    json_response(false, "Phone number is required.", [], 400);
+}
+
+// If this is updated to primary, reset other contacts for this user
 if ($isPrimary === 1) {
-    $reset = $conn->prepare("UPDATE emergency_contacts SET is_primary = 0 WHERE user_email = ?");
-    $reset->bind_param("s", $email);
-    $reset->execute();
-    $reset->close();
+    $resetStmt = $conn->prepare("UPDATE emergency_contacts SET is_primary = 0 WHERE user_email = ? AND id != ?");
+    $resetStmt->bind_param("si", $email, $id);
+    $resetStmt->execute();
+    $resetStmt->close();
 }
 
-// Strictly scoped to user_email so one user cannot edit another user's contact
 $stmt = $conn->prepare(
     "UPDATE emergency_contacts
      SET contact_name = ?, country_code = ?, phone_number = ?, relationship = ?, is_primary = ?
      WHERE id = ? AND user_email = ?"
 );
-$stmt->bind_param("ssssiis", $contactName, $countryCode, $digitsOnly, $relationship, $isPrimary, $id, $email);
+$stmt->bind_param("ssssiis", $name, $countryCode, $phone, $relationship, $isPrimary, $id, $email);
 
-if ($stmt->execute() && $stmt->affected_rows >= 0) {
-    echo json_encode([
-        "success" => true,
-        "message" => "Emergency contact updated."
-    ]);
+if ($stmt->execute()) {
+    $stmt->close();
+    json_response(true, "Emergency contact updated successfully.");
 } else {
-    echo json_encode([
-        "success" => false,
-        "message" => "Failed to update emergency contact."
-    ]);
+    $error = $conn->error;
+    $stmt->close();
+    json_response(false, "Failed to update emergency contact: " . $error, [], 500);
 }
-
-$stmt->close();
-$conn->close();
-
-?>
-

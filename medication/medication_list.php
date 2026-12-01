@@ -1,101 +1,99 @@
 <?php
+/**
+ * Fetch User Medications, Dose Logs, and Reminder Preferences
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
+$data = get_request_data();
+$email = trim($data['email'] ?? '');
 
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
-$email = trim($data['email'] ?? ($_GET['email'] ?? ''));
-
-if ($email === '') {
-    echo json_encode([
-        "success" => false,
-        "message" => "Email is required."
-    ]);
-    exit;
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", [
+        'medications'    => [],
+        'dose_logs'      => [],
+        'reminder_prefs' => ['reminders_enabled' => true]
+    ], 400);
 }
 
-// 1. Fetch active medications strictly for this user (no hardcoded sample seeding)
-$stmt = $conn->prepare(
-    "SELECT id, name, dosage, tablet_count, scheduled_time, start_date, end_date,
-            frequency, selected_days, instructions, notes, reminder_enabled, is_active, is_taken, taken_at
+// 1. Fetch active medications
+$mStmt = $conn->prepare(
+    "SELECT id, user_email, name, dosage, tablet_count, scheduled_time, start_date,
+            end_date, frequency, selected_days, instructions, notes, reminder_enabled, is_active, is_taken
      FROM medications
      WHERE user_email = ? AND is_active = 1
-     ORDER BY id ASC"
+     ORDER BY scheduled_time ASC, id ASC"
 );
-$stmt->bind_param("s", $email);
-$stmt->execute();
-$result = $stmt->get_result();
+$mStmt->bind_param("s", $email);
+$mStmt->execute();
+$mRes = $mStmt->get_result();
 
 $medications = [];
-while ($row = $result->fetch_assoc()) {
-    $row['id'] = (int)$row['id'];
-    $row['reminder_enabled'] = (bool)$row['reminder_enabled'];
-    $row['is_active'] = (bool)$row['is_active'];
-    $row['is_taken'] = (bool)$row['is_taken'];
-    $row['tablet_count'] = $row['tablet_count'] ?: '1 tablet';
-    $row['frequency'] = $row['frequency'] ?: 'DAILY';
-    $row['selected_days'] = $row['selected_days'] ?: '1,2,3,4,5,6,7';
-    $row['notes'] = $row['notes'] ?? '';
-    $row['instructions'] = $row['instructions'] ?? '';
-    $row['start_date'] = $row['start_date'] ?? '';
-    $row['end_date'] = $row['end_date'] ?? '';
-    $medications[] = $row;
+while ($row = $mRes->fetch_assoc()) {
+    $medications[] = [
+        'id'               => (string)$row['id'],
+        'name'             => $row['name'],
+        'dosage'           => $row['dosage'],
+        'tablet_count'     => $row['tablet_count'] ?: '1 tablet',
+        'scheduled_time'   => $row['scheduled_time'],
+        'time'             => $row['scheduled_time'],
+        'start_date'       => $row['start_date'] ?: '',
+        'end_date'         => $row['end_date'] ?: '',
+        'frequency'        => $row['frequency'] ?: 'DAILY',
+        'selected_days'    => $row['selected_days'] ?: '1,2,3,4,5,6,7',
+        'instructions'     => $row['instructions'] ?: '',
+        'notes'            => $row['notes'] ?: '',
+        'reminder_enabled' => (bool)$row['reminder_enabled'],
+        'is_active'        => (bool)$row['is_active'],
+        'is_taken'         => (bool)$row['is_taken']
+    ];
 }
-$stmt->close();
+$mStmt->close();
 
-// 2. Fetch dose history strictly for this user (preserves deleted/edited medication snapshots)
-$logStmt = $conn->prepare(
+// 2. Fetch recorded dose logs (last 60 days)
+$lStmt = $conn->prepare(
     "SELECT id, medication_id, medication_name_snapshot, dosage_snapshot, tablet_count_snapshot,
             instructions_snapshot, scheduled_time_snapshot, dose_date, status, actual_taken_time
      FROM medication_dose_history
      WHERE user_email = ?
-     ORDER BY dose_date DESC, id DESC"
+     ORDER BY dose_date DESC, scheduled_time_snapshot ASC
+     LIMIT 300"
 );
-$logStmt->bind_param("s", $email);
-$logStmt->execute();
-$logRes = $logStmt->get_result();
+$lStmt->bind_param("s", $email);
+$lStmt->execute();
+$lRes = $lStmt->get_result();
 
 $doseLogs = [];
-while ($log = $logRes->fetch_assoc()) {
-    $log['id'] = (int)$log['id'];
-    $log['medication_id'] = (int)$log['medication_id'];
-    $doseLogs[] = $log;
+while ($row = $lRes->fetch_assoc()) {
+    $doseLogs[] = [
+        'id'                       => (string)$row['id'],
+        'medication_id'            => (string)$row['medication_id'],
+        'medication_name_snapshot' => $row['medication_name_snapshot'],
+        'dosage_snapshot'          => $row['dosage_snapshot'],
+        'tablet_count_snapshot'    => $row['tablet_count_snapshot'] ?: '1 tablet',
+        'instructions_snapshot'    => $row['instructions_snapshot'] ?: '',
+        'scheduled_time_snapshot'  => $row['scheduled_time_snapshot'],
+        'dose_date'                => $row['dose_date'],
+        'status'                   => $row['status'],
+        'actual_taken_time'        => $row['actual_taken_time']
+    ];
 }
-$logStmt->close();
+$lStmt->close();
 
-// 3. Fetch reminder preferences for this user
-$prefStmt = $conn->prepare(
-    "SELECT reminders_enabled, sound_enabled FROM medication_reminder_prefs WHERE user_email = ?"
-);
-$prefStmt->bind_param("s", $email);
-$prefStmt->execute();
-$prefRes = $prefStmt->get_result();
-$prefs = [
-    "reminders_enabled" => true,
-    "sound_enabled" => true
-];
-if ($prefRow = $prefRes->fetch_assoc()) {
-    $prefs["reminders_enabled"] = (bool)$prefRow['reminders_enabled'];
-    $prefs["sound_enabled"] = (bool)$prefRow['sound_enabled'];
+// 3. Fetch reminder preferences
+$pStmt = $conn->prepare("SELECT reminders_enabled, sound_enabled FROM medication_reminder_prefs WHERE user_email = ?");
+$pStmt->bind_param("s", $email);
+$pStmt->execute();
+$pRes = $pStmt->get_result();
+
+$reminderPrefs = ['reminders_enabled' => true];
+if ($pRow = $pRes->fetch_assoc()) {
+    $reminderPrefs['reminders_enabled'] = (bool)$pRow['reminders_enabled'];
 }
-$prefStmt->close();
+$pStmt->close();
 
-echo json_encode([
-    "success" => true,
-    "medications" => $medications,
-    "dose_logs" => $doseLogs,
-    "reminder_prefs" => $prefs
+json_response(true, "Medication schedule and logs loaded successfully.", [
+    'medications'    => $medications,
+    'dose_logs'      => $doseLogs,
+    'reminder_prefs' => $reminderPrefs
 ]);
-
-$conn->close();
-
-?>

@@ -1,71 +1,39 @@
-
 <?php
+/**
+ * User Login Endpoint
+ */
 
-require_once __DIR__ . '/../config/config.php';
+require_once __DIR__ . '/../config/db_helper.php';
 
-$raw = file_get_contents("php://input");
-$data = $_POST;
-
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-
-if (!is_array($data)) {
-    $data = [];
-}
-
+$data = get_request_data();
 $email = trim($data['email'] ?? '');
 $password = $data['password'] ?? '';
 
-if ($email === '' || $password === '') {
-    echo json_encode([
-        "success" => false,
-        "message" => "Email and password are required"
-    ]);
-    exit;
+if (empty($email) || empty($password)) {
+    json_response(false, "Email and password are required.", [], 400);
 }
 
-$stmt = $conn->prepare("SELECT id, fullname, password FROM users WHERE email=?");
+$stmt = $conn->prepare("SELECT id, fullname, password, role FROM users WHERE email = ?");
 $stmt->bind_param("s", $email);
 $stmt->execute();
-
 $result = $stmt->get_result();
 
 if ($result->num_rows > 0) {
-
     $user = $result->fetch_assoc();
-
     if (password_verify($password, $user['password'])) {
-
-        echo json_encode([
-            "success" => true,
-            "message" => "Login Successful",
+        json_response(true, "Login Successful", [
             "user" => [
-                "id" => $user['id'],
+                "id"       => (string)$user['id'],
                 "fullname" => $user['fullname'],
-                "email" => $email
+                "email"    => $email,
+                "role"     => $user['role'] ?? 'PATIENT'
             ]
         ]);
-
     } else {
-
-        echo json_encode([
-            "success" => false,
-            "message" => "Invalid Password"
-        ]);
-
+        json_response(false, "Invalid Password");
     }
-
 } else {
-
-    echo json_encode([
-        "success" => false,
-        "message" => "User Not Found"
-    ]);
-
+    json_response(false, "User Not Found");
 }
 
 $stmt->close();
-$conn->close();
-
-?>

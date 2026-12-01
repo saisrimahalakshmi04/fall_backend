@@ -1,44 +1,35 @@
 <?php
+/**
+ * Delete Emergency Contact
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
-
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
-$id    = (int)($data['id'] ?? 0);
+$data = get_request_data();
+$id = intval($data['id'] ?? 0);
 $email = trim($data['email'] ?? '');
 
-if ($id <= 0 || $email === '') {
-    echo json_encode(["success" => false, "message" => "Contact ID and user email are required."]);
-    exit;
+if ($id <= 0) {
+    json_response(false, "Invalid contact ID.", [], 400);
 }
 
-// Strictly scoped to user_email
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", [], 400);
+}
+
 $stmt = $conn->prepare("DELETE FROM emergency_contacts WHERE id = ? AND user_email = ?");
 $stmt->bind_param("is", $id, $email);
 
 if ($stmt->execute()) {
-    echo json_encode([
-        "success" => true,
-        "message" => "Emergency contact deleted."
-    ]);
+    $affected = $stmt->affected_rows;
+    $stmt->close();
+    if ($affected > 0) {
+        json_response(true, "Emergency contact deleted successfully.");
+    } else {
+        json_response(false, "Contact not found or does not belong to this user.", [], 404);
+    }
 } else {
-    echo json_encode([
-        "success" => false,
-        "message" => "Failed to delete emergency contact."
-    ]);
+    $error = $conn->error;
+    $stmt->close();
+    json_response(false, "Failed to delete emergency contact: " . $error, [], 500);
 }
-
-$stmt->close();
-$conn->close();
-
-?>
-

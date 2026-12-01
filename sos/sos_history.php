@@ -1,59 +1,43 @@
 <?php
+/**
+ * Fetch SOS Alert History
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
+$data = get_request_data();
+$email = trim($data['email'] ?? '');
 
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
-$email = trim($data['email'] ?? ($_GET['email'] ?? ''));
-
-if ($email === '') {
-    echo json_encode([
-        "success" => false,
-        "message" => "User email is required."
-    ]);
-    exit;
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", ['sos_history' => []], 400);
 }
 
 $stmt = $conn->prepare(
-    "SELECT id, user_name, message, latitude, longitude, location_text,
-            total_contacts, delivered_count, failed_count, delivery_status,
-            provider_summary, created_at
+    "SELECT id, user_name, message, location_text, total_contacts, delivered_count, failed_count, delivery_status, provider_summary, created_at
      FROM sos_alerts
      WHERE user_email = ?
      ORDER BY id DESC
-     LIMIT 50"
+     LIMIT 100"
 );
 $stmt->bind_param("s", $email);
 $stmt->execute();
 $res = $stmt->get_result();
 
-$alerts = [];
+$history = [];
 while ($row = $res->fetch_assoc()) {
-    $row['id'] = (int)$row['id'];
-    $row['total_contacts'] = (int)$row['total_contacts'];
-    $row['delivered_count'] = (int)$row['delivered_count'];
-    $row['failed_count'] = (int)$row['failed_count'];
-    $row['latitude'] = $row['latitude'] !== null ? (float)$row['latitude'] : null;
-    $row['longitude'] = $row['longitude'] !== null ? (float)$row['longitude'] : null;
-    $alerts[] = $row;
+    $history[] = [
+        'id'               => (string)$row['id'],
+        'user_name'        => $row['user_name'],
+        'message'          => $row['message'],
+        'location_text'    => $row['location_text'] ?: 'Location unavailable',
+        'total_contacts'   => intval($row['total_contacts']),
+        'delivered_count'  => intval($row['delivered_count']),
+        'failed_count'     => intval($row['failed_count']),
+        'delivery_status'  => $row['delivery_status'],
+        'provider_summary' => $row['provider_summary'] ?: '',
+        'created_at'       => $row['created_at']
+    ];
 }
-
-echo json_encode([
-    "success" => true,
-    "sos_history" => $alerts
-]);
-
 $stmt->close();
-$conn->close();
 
-?>
-
+json_response(true, "SOS alert history retrieved successfully.", ['sos_history' => $history]);

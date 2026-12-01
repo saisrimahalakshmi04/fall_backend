@@ -1,59 +1,74 @@
 <?php
+/**
+ * Notification Actions (Mark Read, Mark All Read, Add, Delete)
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
-
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
+$data = get_request_data();
+$action = strtolower(trim($data['action'] ?? ''));
 $email = trim($data['email'] ?? '');
-$action = trim($data['action'] ?? 'mark_read'); // mark_read, mark_all_read, add
 
-if ($email === '') {
-    echo json_encode([
-        "success" => false,
-        "message" => "Email is required."
-    ]);
-    exit;
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", [], 400);
 }
 
-if ($action === 'mark_read') {
-    $id = (int)($data['id'] ?? 0);
-    $stmt = $conn->prepare("UPDATE notifications SET is_read = 1 WHERE id = ? AND user_email = ?");
-    $stmt->bind_param("is", $id, $email);
-    $stmt->execute();
-    $stmt->close();
-    echo json_encode(["success" => true, "message" => "Notification marked as read."]);
-} elseif ($action === 'mark_all_read') {
-    $stmt = $conn->prepare("UPDATE notifications SET is_read = 1 WHERE user_email = ?");
-    $stmt->bind_param("s", $email);
-    $stmt->execute();
-    $stmt->close();
-    echo json_encode(["success" => true, "message" => "All notifications marked as read."]);
-} elseif ($action === 'add') {
-    $title = trim($data['title'] ?? 'Alert');
-    $description = trim($data['description'] ?? '');
-    $time_text = trim($data['time_text'] ?? date("g:i A"));
-    $tag_text = trim($data['tag_text'] ?? 'Emergency');
-    $tag_type = trim($data['tag_type'] ?? 'EMERGENCY');
+switch ($action) {
+    case 'mark_read':
+        $id = intval($data['id'] ?? 0);
+        if ($id <= 0) {
+            json_response(false, "Valid notification ID required.", [], 400);
+        }
+        $stmt = $conn->prepare("UPDATE notifications SET is_read = 1 WHERE id = ? AND user_email = ?");
+        $stmt->bind_param("is", $id, $email);
+        $stmt->execute();
+        $stmt->close();
+        json_response(true, "Notification marked as read.");
+        break;
 
-    $stmt = $conn->prepare("INSERT INTO notifications (user_email, title, description, time_text, tag_text, tag_type, is_read) VALUES (?, ?, ?, ?, ?, ?, 0)");
-    $stmt->bind_param("ssssss", $email, $title, $description, $time_text, $tag_text, $tag_type);
-    if ($stmt->execute()) {
-        echo json_encode(["success" => true, "id" => $stmt->insert_id, "message" => "Notification added."]);
-    } else {
-        echo json_encode(["success" => false, "message" => "Failed to add notification."]);
-    }
-    $stmt->close();
+    case 'mark_all_read':
+        $stmt = $conn->prepare("UPDATE notifications SET is_read = 1 WHERE user_email = ?");
+        $stmt->bind_param("s", $email);
+        $stmt->execute();
+        $stmt->close();
+        json_response(true, "All notifications marked as read.");
+        break;
+
+    case 'add':
+        $title = trim($data['title'] ?? '');
+        $description = trim($data['description'] ?? '');
+        $timeText = trim($data['time_text'] ?? date('h:i A'));
+        $tagText = trim($data['tag_text'] ?? 'Emergency');
+        $tagType = trim($data['tag_type'] ?? 'EMERGENCY');
+
+        if (empty($title)) {
+            json_response(false, "Title is required.", [], 400);
+        }
+
+        $stmt = $conn->prepare(
+            "INSERT INTO notifications (user_email, title, description, time_text, tag_text, tag_type, is_read)
+             VALUES (?, ?, ?, ?, ?, ?, 0)"
+        );
+        $stmt->bind_param("ssssss", $email, $title, $description, $timeText, $tagText, $tagType);
+        $stmt->execute();
+        $newId = $stmt->insert_id;
+        $stmt->close();
+
+        json_response(true, "Notification added successfully.", ['id' => (string)$newId]);
+        break;
+
+    case 'delete':
+        $id = intval($data['id'] ?? 0);
+        if ($id <= 0) {
+            json_response(false, "Valid notification ID required.", [], 400);
+        }
+        $stmt = $conn->prepare("DELETE FROM notifications WHERE id = ? AND user_email = ?");
+        $stmt->bind_param("is", $id, $email);
+        $stmt->execute();
+        $stmt->close();
+        json_response(true, "Notification deleted.");
+        break;
+
+    default:
+        json_response(false, "Unsupported action: $action", [], 400);
 }
-
-$conn->close();
-
-?>

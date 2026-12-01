@@ -1,87 +1,50 @@
 <?php
+/**
+ * Add Emergency Contact
+ */
 
-include("../config/config.php");
+require_once __DIR__ . '/../config/db_helper.php';
 
-header("Content-Type: application/json");
-
-$raw = file_get_contents("php://input");
-$data = $_POST;
-if (empty($data)) {
-    $data = json_decode($raw, true);
-}
-if (!is_array($data)) {
-    $data = [];
-}
-
-$email        = trim($data['email'] ?? '');
-$contactName  = trim($data['contact_name'] ?? '');
-$countryCode  = trim($data['country_code'] ?? '+91');
-$phoneNumber  = trim($data['phone_number'] ?? '');
+$data = get_request_data();
+$email = trim($data['email'] ?? '');
+$name = trim($data['contact_name'] ?? '');
+$countryCode = trim($data['country_code'] ?? '+91');
+$phone = trim($data['phone_number'] ?? '');
 $relationship = trim($data['relationship'] ?? 'Family');
-$isPrimary    = isset($data['is_primary']) ? ((bool)$data['is_primary'] ? 1 : 0) : 0;
-$fcmToken     = trim($data['fcm_token'] ?? '');
-if ($fcmToken === '') $fcmToken = null;
+$isPrimary = !empty($data['is_primary']) ? 1 : 0;
 
-if ($email === '') {
-    echo json_encode(["success" => false, "message" => "User email is required."]);
-    exit;
-}
-if ($contactName === '') {
-    echo json_encode(["success" => false, "message" => "Contact name is required."]);
-    exit;
-}
-if (!preg_match('/^\+[0-9]{1,4}$/', $countryCode)) {
-    echo json_encode(["success" => false, "message" => "Valid country code is required (e.g. +91 or +1)."]);
-    exit;
-}
-$digitsOnly = preg_replace('/\D+/', '', $phoneNumber);
-if (strlen($digitsOnly) < 7 || strlen($digitsOnly) > 15) {
-    echo json_encode(["success" => false, "message" => "Enter a valid mobile number (7 to 15 digits)."]);
-    exit;
-}
-if ($relationship === '') {
-    $relationship = 'Family';
+if (empty($email) || !is_valid_email($email)) {
+    json_response(false, "A valid email address is required.", [], 400);
 }
 
-// If this is the user's first contact, automatically mark as primary
-$cntStmt = $conn->prepare("SELECT COUNT(*) AS cnt FROM emergency_contacts WHERE user_email = ?");
-$cntStmt->bind_param("s", $email);
-$cntStmt->execute();
-$cnt = (int)($cntStmt->get_result()->fetch_assoc()['cnt'] ?? 0);
-$cntStmt->close();
-if ($cnt === 0) {
-    $isPrimary = 1;
+if (empty($name)) {
+    json_response(false, "Contact name is required.", [], 400);
 }
 
+if (empty($phone)) {
+    json_response(false, "Phone number is required.", [], 400);
+}
+
+// If this is set as primary, reset other contacts for this user
 if ($isPrimary === 1) {
-    $reset = $conn->prepare("UPDATE emergency_contacts SET is_primary = 0 WHERE user_email = ?");
-    $reset->bind_param("s", $email);
-    $reset->execute();
-    $reset->close();
+    $resetStmt = $conn->prepare("UPDATE emergency_contacts SET is_primary = 0 WHERE user_email = ?");
+    $resetStmt->bind_param("s", $email);
+    $resetStmt->execute();
+    $resetStmt->close();
 }
 
 $stmt = $conn->prepare(
-    "INSERT INTO emergency_contacts (user_email, contact_name, country_code, phone_number, relationship, is_primary, fcm_token)
-     VALUES (?, ?, ?, ?, ?, ?, ?)"
+    "INSERT INTO emergency_contacts (user_email, contact_name, country_code, phone_number, relationship, is_primary)
+     VALUES (?, ?, ?, ?, ?, ?)"
 );
-$stmt->bind_param("sssssis", $email, $contactName, $countryCode, $digitsOnly, $relationship, $isPrimary, $fcmToken);
+$stmt->bind_param("sssssi", $email, $name, $countryCode, $phone, $relationship, $isPrimary);
 
 if ($stmt->execute()) {
     $newId = $stmt->insert_id;
-    echo json_encode([
-        "success" => true,
-        "id" => $newId,
-        "message" => "Emergency contact saved."
-    ]);
+    $stmt->close();
+    json_response(true, "Emergency contact added successfully.", ['id' => (string)$newId]);
 } else {
-    echo json_encode([
-        "success" => false,
-        "message" => "Failed to save emergency contact."
-    ]);
+    $error = $conn->error;
+    $stmt->close();
+    json_response(false, "Failed to add emergency contact: " . $error, [], 500);
 }
-
-$stmt->close();
-$conn->close();
-
-?>
-
